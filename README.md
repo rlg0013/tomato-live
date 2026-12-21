@@ -88,6 +88,14 @@ One run per scenario on Windows, Go 1.26, PostgreSQL 17 and PostGIS 3.7. API rev
 
 Both database audits found zero duplicate assignments, late acceptances, over-capacity intervals and unreleased slots. Peak occupancy was two per rider. The audit reconstructs reservation start from the fixed 30-second expiry interval.
 
+### Free staging
+
+The [Render Blueprint](render.yaml) requests one free web service in Singapore. Supply the direct Neon Free PostgreSQL 17 connection in Singapore as the secret `DATABASE_URL` with `sslmode=verify-full`. Go's pgx pool manages connections. The service applies migrations on startup, so the database role needs schema and PostGIS extension privileges. Keep the connection string and mock webhook key out of Git.
+
+Before switching databases, run `psql -X -f scripts/preflight.sql` with the target selected through libpq environment variables. This applies the schema twice in a throwaway schema, exercises the spatial query and slot locking, then rolls back. Run a local smoke delivery against the target before deploying. After deployment, check `/readyz`, repeat the smoke test on the live URL and confirm the returned order ID in the target database.
+
+The [Render web service](https://render.com/docs/free) can sleep and [Neon Free](https://neon.com/docs/introduction/plans) has monthly compute and transfer limits. Avoid keep-alives. Use local PostGIS for load testing.
+
 ### Remaining work
 
-Grounded AI support and delay classification, route-aware pairing, surge policy, rate limits, tracking retention and longer-lived hosting are pending. Free staging runs the pinned application revision. Later pushes do not automatically redeploy.
+Grounded AI support and delay classification, route-aware pairing, surge policy, rate limits and tracking retention are pending. Later pushes do not automatically redeploy staging.

@@ -8,18 +8,11 @@ services:
     autoDeployTrigger: "off"
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: tomato-staging-db
-          property: connectionString
+        # Supply a direct TLS connection to external PostgreSQL with PostGIS.
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: WEBHOOK_SECRET
         sync: false
       - key: ENABLE_EVAL
         value: "true"
-databases:
-  - name: tomato-staging-db
-    region: singapore
-    plan: free
-    postgresMajorVersion: "17"
-    ipAllowList: []
