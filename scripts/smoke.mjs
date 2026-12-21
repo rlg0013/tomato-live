@@ -1,0 +1,84 @@
+// One synthetic delivery on a clean staging area. No tokens are printed.
+import {createHmac,randomUUID} from "node:crypto";
+import {setTimeout as sleep} from "node:timers/promises";
+import assert from "node:assert/strict";
+
+const base = process.env.BASE_URL || "http://127.0.0.1:8080";
+const secret = process.env.WEBHOOK_SECRET;
+assert(secret, "Set WEBHOOK_SECRET");
+async function api(path,actor,body,headers={},expected=200){
+  if (actor) headers.Authorization="Bearer "+actor.token;
+  const res=await fetch(base+path,{
+    method:body?"POST":"GET",
+    body:typeof body==="string"?body:JSON.stringify(body ?? undefined),
+    headers:{"Content-Type":"application/json",...headers},
+    signal:AbortSignal.timeout(90000)
+  });
+  const result=await res.json();
+  assert.equal(res.status,expected,path+" returned "+res.status+" "+(result.error?.code||""));
+  return result;
+}
+assert.equal((await api("/healthz")).status,"ok");
+for (const [route,marker] of [["/docs","SwaggerUIBundle"],["/openapi.yaml","/api/orders"]]){
+  const res=await fetch(base+route);
+  assert(res.ok && (await res.text()).includes(marker),route);
+}
+const near={lat:12.9+Math.random()*0.1,lng:77.6};
+const timeout = process.argv.includes("--timeout");
+const {riders:[first,second],restaurants:[s],customers:[c,other]}=await api("/api/eval/actors",null,
+  {riders:timeout?2:1,restaurants:1,customers:2,rider_capacity:2,near});
+let r=first, rider="/api/riders/"+r.id;
+await api(rider+"/location",r,near);
+if(timeout) await api("/api/riders/"+second.id+"/location",second,{lat:near.lat+0.001,lng:near.lng});
+const key=randomUUID();
+const create=()=>api("/api/orders",c,{restaurant_id:s.id,total:25000,
+  dropoff:{lat:near.lat+0.005,lng:near.lng}},{"Idempotency-Key":key},201);
+const order=await create();
+assert.deepEqual(await create(),order);
+const path="/api/orders/"+order.id;
+await api(path,other,null,{},403);
+await api(path+"/track",other,null,{},403);
+const change=(who,status,code=200)=>api(path+"/status",who,{status},{},code);
+await change(s,"ACCEPTED",409);
+const body=JSON.stringify({id:"evt_"+order.id,type:"payment.succeeded",data:{order_id:order.id,amount:order.total}});
+const stamp=Math.floor(Date.now()/1000);
+const mac=createHmac("sha256",secret).update(stamp+"."+body).digest("hex");
+const pay=(raw,code)=>api("/api/payments/webhook",null,raw,{"X-Signature":"t="+stamp+",v1="+mac},code);
+await pay(body+" ",401);
+await pay(body,200);
+await pay(body,409);
+await change(s,"ACCEPTED");
+await change(s,"READY");
+let offer;
+for(let i=0; i<20 && !offer; i++){
+  await sleep(250);
+  offer=(await api(rider+"/offers",r)).offers.find(f=>f.order_id===order.id);
+}
+assert(offer,"no offer observed");
+if(timeout){
+  for (let tick=0;tick<6;tick++){
+    await sleep(5000);
+    await api(rider+"/location",r,near);
+    await api("/api/riders/"+second.id+"/location",second,{lat:near.lat+0.001,lng:near.lng});
+  }
+  await api(rider+"/offers/"+offer.offer_id+"/accept",r,{}, {},409);
+  r=second;
+  rider="/api/riders/"+r.id;
+  const next=(await api(rider+"/offers",r)).offers.find(f=>f.order_id===order.id);
+  assert(next && next.offer_id!==offer.offer_id,"missing reoffer");
+  offer=next;
+  console.log("Expired offer rejected and reoffered to next rider");
+}
+await api(rider+"/offers/"+offer.offer_id+"/accept",r,{});
+const stream=await fetch(base+path+"/track",{headers:{Authorization:"Bearer "+c.token},signal:AbortSignal.timeout(20000)});
+assert.match(stream.headers.get("content-type"),/text\/event-stream/);
+await change(r,"PICKED_UP");
+await api(rider+"/location",r,{lat:near.lat+0.004,lng:near.lng});
+await change(r,"DELIVERED");
+const events=(await stream.text()).split("\n").filter(x=>x.startsWith("data: ")).map(x=>JSON.parse(x.slice(6)));
+assert.equal(events[0].status,"READY");
+assert.equal(events.at(-1).status,"DELIVERED");
+assert.equal(events.at(-1).lat,undefined);
+assert(events.some(e=>e.status==="PICKED_UP" && e.lat>near.lat && e.eta_seconds>0));
+assert.equal((await api(path,c)).status,"DELIVERED");
+console.log(base,order.id,events.map(e=>[e.status,e.eta_seconds]));
