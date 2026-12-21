@@ -1,0 +1,11 @@
+.env*
+!.env.example
+*.exe
+*.test
+*.out
+*.log
+*.pem
+*.key
+/tomato-live
+/.local/
+/data/
