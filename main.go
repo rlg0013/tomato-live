@@ -124,6 +124,12 @@ func decode(body io.Reader, dst any) error {
 }
 func (a *app) routes() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /docs", docs)
+	m.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		w.Write(spec)
+	})
+	m.Handle("GET /{$}", http.RedirectHandler("/docs", 302))
 	m.Handle("POST /api/orders", endpoint(a.create))
 	m.Handle("GET /api/orders/{id}", endpoint(a.get))
 	m.Handle("POST /api/orders/{id}/status", endpoint(a.status))

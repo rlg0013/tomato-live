@@ -1,0 +1,214 @@
+openapi: 3.0.3
+info:
+  title: Tomato Live
+  version: 0.1.0
+  description: |
+    Synthetic delivery API. Create actors, authorize with one returned JWT, and switch
+    credentials for each role. Money uses integer paise. Coordinates use WGS84.
+security:
+  - bearer: []
+paths:
+  /healthz:
+    get:
+      summary: Check database connectivity
+      security: []
+      responses:
+        '200': {description: Database reachable}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/eval/actors:
+    post:
+      summary: Create synthetic actors near a point (ENABLE_EVAL only)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [near]
+              properties:
+                riders: {type: integer, minimum: 0, maximum: 1000, example: 2}
+                customers: {type: integer, minimum: 0, maximum: 1000, example: 1}
+                restaurants: {type: integer, minimum: 0, maximum: 1000, example: 1}
+                near: {$ref: '#/components/schemas/Point'}
+                rider_capacity: {type: integer, minimum: 1, maximum: 20, default: 2}
+      responses:
+        '200':
+          description: Tokens expire in 24 hours. Only riders have capacity.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  riders: {type: array, items: {$ref: '#/components/schemas/Actor'}}
+                  restaurants: {type: array, items: {$ref: '#/components/schemas/Actor'}}
+                  customers: {type: array, items: {$ref: '#/components/schemas/Actor'}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/orders:
+    post:
+      summary: Place an order as a customer
+      description: The same customer, key and input replay the initial response. A different payload conflicts. Dropoff defaults to the actor point.
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, maxLength: 200, example: demo-1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [restaurant_id, total]
+              properties:
+                restaurant_id: {type: string, format: uuid}
+                total: {type: integer, minimum: 1, maximum: 100000000, example: 25000}
+                dropoff: {$ref: '#/components/schemas/Point'}
+      responses:
+        '201': {$ref: '#/components/responses/Order'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/orders/{id}:
+    get:
+      summary: Read as owner, restaurant, assigned rider or admin
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      responses:
+        '200': {$ref: '#/components/responses/Order'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/orders/{id}/status:
+    post:
+      summary: Advance or cancel an order
+      description: Restaurant accepts paid orders and marks them ready. Assigned rider picks up and delivers. Customer may cancel through ACCEPTED. Restaurant and admin may cancel through READY.
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: {type: string, enum: [ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED]}
+      responses:
+        '200': {$ref: '#/components/responses/Order'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/payments/webhook:
+    post:
+      summary: Verify a payment and mark the order paid
+      security: []
+      description: Sign the Unix seconds, literal dot and exact raw body with HMAC-SHA256. Maximum skew is 300 seconds. Duplicate event or order returns 409.
+      parameters:
+        - name: X-Signature
+          in: header
+          required: true
+          schema: {type: string, example: 't=1234567890,v1=hex_digest'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, type, data]
+              properties:
+                id: {type: string, example: evt_1}
+                type: {type: string, enum: [payment.succeeded]}
+                data:
+                  type: object
+                  required: [order_id, amount]
+                  properties:
+                    order_id: {type: string, format: uuid}
+                    amount: {type: integer, example: 25000}
+      responses:
+        '200': {description: Payment recorded}
+        default: {$ref: '#/components/responses/Error'}
+  /api/riders/{id}/location:
+    post:
+      summary: Update own position every five seconds
+      description: After the first seq, keep increasing it. A rider is offline after 60 seconds of silence.
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/Point'}
+                - type: object
+                  properties:
+                    seq: {type: integer, minimum: 0}
+      responses:
+        '200': {description: Location updated}
+        default: {$ref: '#/components/responses/Error'}
+  /api/riders/{id}/offers:
+    get:
+      summary: List own unexpired offers
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      responses:
+        '200':
+          description: Pending offers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  offers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        offer_id: {type: string, format: uuid}
+                        order_id: {type: string, format: uuid}
+        default: {$ref: '#/components/responses/Error'}
+  /api/riders/{id}/offers/{offerId}/accept:
+    post:
+      summary: Accept a reservation before its 30-second deadline
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+        - {name: offerId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {$ref: '#/components/responses/Order'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    ID: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+  responses:
+    Error:
+      description: Invalid request (400), authentication (401), permission (403), missing resource (404), conflict (409) or service error (5xx)
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code: {type: string}
+                  message: {type: string}
+                  request_id: {type: string}
+    Order:
+      description: Order state
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Order'}
+  schemas:
+    Point:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: {type: number, minimum: -90, maximum: 90, example: 28.61}
+        lng: {type: number, minimum: -180, maximum: 180, example: 77.21}
+    Actor:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        token: {type: string}
+        capacity: {type: integer}
+    Order:
+      type: object
+      required: [id, status, total]
+      properties:
+        id: {type: string, format: uuid}
+        total: {type: integer}
+        status: {type: string, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED]}
+        paid: {type: boolean}
+        customer_id: {type: string, format: uuid}
+        restaurant_id: {type: string, format: uuid}
+        rider_id: {type: string, format: uuid}
