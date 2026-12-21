@@ -41,3 +41,32 @@ CREATE TABLE IF NOT EXISTS dispatch_jobs (
  due_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX IF NOT EXISTS jobs_due ON dispatch_jobs(due_at);
+CREATE TABLE IF NOT EXISTS locations (
+ rider_id uuid PRIMARY KEY REFERENCES actors,
+ point geography(Point,4326) NOT NULL,
+ seen_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ seq bigint
+);
+CREATE INDEX IF NOT EXISTS rider_geo ON locations USING gist(point);
+CREATE TABLE IF NOT EXISTS slots (
+ rider_id uuid REFERENCES actors,
+ num smallint NOT NULL,
+ PRIMARY KEY(rider_id,num)
+);
+INSERT INTO slots SELECT a.id,n FROM actors a,generate_series(1,a.capacity) n
+ WHERE a.role='rider' ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS offers (
+ id uuid PRIMARY KEY,
+ order_id uuid NOT NULL REFERENCES orders,
+ rider_id uuid NOT NULL,
+ slot smallint NOT NULL,
+ state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','assigned','expired','released')),
+ expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '30 seconds',
+ accepted_at timestamptz,
+ released_at timestamptz,
+ FOREIGN KEY(rider_id,slot) REFERENCES slots
+);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_claim ON offers(order_id) WHERE state IN ('pending','assigned');
+CREATE UNIQUE INDEX IF NOT EXISTS occupied ON offers(rider_id,slot) WHERE state IN ('pending','assigned');
+CREATE UNIQUE INDEX IF NOT EXISTS won_once ON offers(order_id) WHERE accepted_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS attempts ON offers(order_id,rider_id,expires_at);

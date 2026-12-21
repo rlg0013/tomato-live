@@ -163,6 +163,11 @@ func (a *app) status(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		o.Status = in.Status
+		if o.Status == "DELIVERED" || o.Status == "CANCELLED" {
+			if _, err := tx.Exec(ctx, "UPDATE offers SET state='released',released_at=clock_timestamp() WHERE order_id=$1 AND state IN ('pending','assigned')", id); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, "UPDATE orders SET status=$2,updated_at=clock_timestamp() WHERE id=$1", id, o.Status); err != nil {
 			return err
 		}

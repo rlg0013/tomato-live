@@ -65,6 +65,7 @@ func main() {
 			log.Fatal(err)
 		}
 	}()
+	go a.worker(ctx)
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -127,6 +128,9 @@ func (a *app) routes() http.Handler {
 	m.Handle("GET /api/orders/{id}", endpoint(a.get))
 	m.Handle("POST /api/orders/{id}/status", endpoint(a.status))
 	m.Handle("POST /api/payments/webhook", endpoint(a.pay))
+	m.Handle("POST /api/riders/{id}/location", endpoint(a.location))
+	m.Handle("GET /api/riders/{id}/offers", endpoint(a.offers))
+	m.Handle("POST /api/riders/{id}/offers/{offerId}/accept", endpoint(a.accept))
 	m.Handle("GET /healthz", endpoint(func(w http.ResponseWriter, r *http.Request) error {
 		if err := a.db.Ping(r.Context()); err != nil {
 			return problem{503, "unavailable", "Database unavailable"}

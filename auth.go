@@ -88,6 +88,9 @@ func (a *app) actors(w http.ResponseWriter, r *http.Request) error {
 			}
 			list[i] = actor{id, tok, capacity}
 			batch.Queue("INSERT INTO actors VALUES ($1,$2,ST_SetSRID(ST_MakePoint($3,$4),4326),$5)", id, role, *in.Near.Lng, *in.Near.Lat, capacity)
+			if capacity > 0 {
+				batch.Queue("INSERT INTO slots SELECT $1,n FROM generate_series(1,$2::int) n", id, capacity)
+			}
 		}
 		out[role+"s"] = list
 	}
