@@ -149,19 +149,30 @@ func (a *app) worker(ctx context.Context) {
 	for ctx.Err() == nil {
 		job, cancel := context.WithTimeout(ctx, 5*time.Second)
 		err := a.dispatch(job)
-		cancel()
 		if err == nil {
+			cancel()
 			continue
 		}
-		delay := 100 * time.Millisecond
-		if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+		var timer <-chan time.Time
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Use the database clock for deadlines. An empty queue sleeps
+			// until this process commits READY or restarts and scans again.
+			var delay *float64
+			err = a.db.QueryRow(job, "SELECT extract(epoch FROM min(due_at)-clock_timestamp())::float8 FROM dispatch_jobs").Scan(&delay)
+			if err == nil && delay != nil {
+				timer = time.After(max(10*time.Millisecond, time.Duration(*delay*float64(time.Second))))
+			}
+		}
+		cancel()
+		if err != nil && ctx.Err() == nil {
 			log.Printf("dispatch: %v", err)
-			delay = time.Second
+			timer = time.After(time.Second)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay):
+		case <-a.wake:
+		case <-timer:
 		}
 	}
 }

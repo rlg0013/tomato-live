@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-
 	"io"
 	"log"
 	"net/http"
@@ -26,6 +25,7 @@ type app struct {
 	db          *pgxpool.Pool
 	key, secret []byte
 	eval        bool
+	wake        chan struct{}
 }
 
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
@@ -53,7 +53,7 @@ func main() {
 	if err = migrate(ctx, db); err != nil {
 		log.Fatal(err)
 	}
-	a := app{db, []byte(key), []byte(secret), os.Getenv("ENABLE_EVAL") == "true"}
+	a := app{db, []byte(key), []byte(secret), os.Getenv("ENABLE_EVAL") == "true", make(chan struct{}, 1)}
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -138,7 +138,11 @@ func (a *app) routes() http.Handler {
 	m.Handle("POST /api/riders/{id}/location", endpoint(a.location))
 	m.Handle("GET /api/riders/{id}/offers", endpoint(a.offers))
 	m.Handle("POST /api/riders/{id}/offers/{offerId}/accept", endpoint(a.accept))
-	m.Handle("GET /healthz", endpoint(func(w http.ResponseWriter, r *http.Request) error {
+	// Periodic platform liveness probes must not keep a serverless database awake.
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 200, map[string]string{"status": "ok"})
+	})
+	m.Handle("GET /readyz", endpoint(func(w http.ResponseWriter, r *http.Request) error {
 		if err := a.db.Ping(r.Context()); err != nil {
 			return problem{503, "unavailable", "Database unavailable"}
 		}

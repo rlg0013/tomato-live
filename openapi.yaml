@@ -10,6 +10,12 @@ security:
 paths:
   /healthz:
     get:
+      summary: Process liveness without a database call
+      security: []
+      responses:
+        '200': {description: API process running}
+  /readyz:
+    get:
       summary: Check database connectivity
       security: []
       responses:

@@ -16,11 +16,15 @@ export JWT_SECRET=$(openssl rand -hex 32)
 export WEBHOOK_SECRET=$(openssl rand -hex 24)
 export ENABLE_EVAL=true
 docker compose up --build -d
-curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8080/readyz
 node scripts/smoke.mjs
 ```
 
-Keep the same database password when reusing the volume. Wait for health before running the script. The smoke client creates actors, signs payment bytes, rejects a replay and reads a delivery over SSE. Add `--timeout` to exercise real offer expiry. Set `BASE_URL` and the corresponding `WEBHOOK_SECRET` to target an authorized staging instance.
+Keep the same database password when reusing the volume. Wait for readiness before running the script. The smoke client creates actors, signs payment bytes, rejects a replay and reads a delivery over SSE. Add `--timeout` to exercise real offer expiry. Set `BASE_URL` and the corresponding `WEBHOOK_SECRET` to target an authorized staging instance.
+
+### Idle behavior
+
+Use `/healthz` for process liveness and `/readyz` to check the actual database connection. The worker scans durable jobs at startup and sleeps until the next job is due. With no jobs, it waits for a wake signal after a READY commit. Every API process must run its own worker. This avoids continual idle queries on serverless PostgreSQL. Keep heavy benchmarks on an isolated local database.
 
 For native Go, set `DATABASE_URL` to a PostgreSQL 17 database with PostGIS, set the signing keys above and run `go run .`. The service applies [schema.sql](schema.sql) at startup. The default port is 8080. Set `HOST=127.0.0.1` for loopback only. JWT keys must be at least 32 bytes. The actor factory is disabled unless explicitly enabled.
 

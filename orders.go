@@ -187,6 +187,13 @@ func (a *app) status(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if o.Status == "READY" {
+		// The committed job is durable. A single wake drains all due jobs.
+		select {
+		case a.wake <- struct{}{}:
+		default:
+		}
+	}
 	reply(w, 200, o)
 	return nil
 }

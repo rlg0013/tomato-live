@@ -19,6 +19,7 @@ async function api(path,actor,body,headers={},expected=200){
   return result;
 }
 assert.equal((await api("/healthz")).status,"ok");
+assert.equal((await api("/readyz")).status,"ok");
 for (const [route,marker] of [["/docs","SwaggerUIBundle"],["/openapi.yaml","/api/orders"]]){
   const res=await fetch(base+route);
   assert(res.ok && (await res.text()).includes(marker),route);

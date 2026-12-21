@@ -47,7 +47,7 @@ func testApp(t *testing.T) *app {
 	if err = migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	return &app{pool, []byte(uuid.NewString()), []byte(uuid.NewString()), true}
+	return &app{pool, []byte(uuid.NewString()), []byte(uuid.NewString()), true, make(chan struct{}, 1)}
 }
 func call(h http.Handler, method, path, token, body string, headers ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
