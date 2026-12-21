@@ -123,6 +123,10 @@ func decode(body io.Reader, dst any) error {
 }
 func (a *app) routes() http.Handler {
 	m := http.NewServeMux()
+	m.Handle("POST /api/orders", endpoint(a.create))
+	m.Handle("GET /api/orders/{id}", endpoint(a.get))
+	m.Handle("POST /api/orders/{id}/status", endpoint(a.status))
+	m.Handle("POST /api/payments/webhook", endpoint(a.pay))
 	m.Handle("GET /healthz", endpoint(func(w http.ResponseWriter, r *http.Request) error {
 		if err := a.db.Ping(r.Context()); err != nil {
 			return problem{503, "unavailable", "Database unavailable"}
