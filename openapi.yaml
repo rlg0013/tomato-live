@@ -71,6 +71,20 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Order'}
         default: {$ref: '#/components/responses/Error'}
+  /api/orders/{id}/track:
+    get:
+      summary: Follow your own order via server-sent events
+      description: Use a streaming HTTP client with bearer auth. Initial snapshot then tracking events with status, lat, lng, observed_at, stale and nullable eta_seconds. Unknown cursor resets to latest.
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+        - {name: Last-Event-ID, in: header, required: false, schema: {type: integer, minimum: 0}}
+      responses:
+        '200':
+          description: Tracking stream
+          content:
+            text/event-stream:
+              schema: {type: string}
+        default: {$ref: '#/components/responses/Error'}
   /api/orders/{id}/status:
     post:
       summary: Advance or cancel an order

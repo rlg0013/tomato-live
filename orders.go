@@ -28,7 +28,13 @@ func (o *order) load(row pgx.Row) error {
 }
 
 func record(ctx context.Context, tx pgx.Tx, o order) error {
-	_, err := tx.Exec(ctx, "INSERT INTO order_events(order_id,status) VALUES ($1,$2)", o.ID, o.Status)
+	_, err := tx.Exec(ctx, `INSERT INTO order_events(order_id,status,position,observed_at,metres)
+	SELECT o.id,o.status,l.point,l.seen_at,
+	CASE WHEN o.status='READY' THEN ST_Distance(l.point,s.point)+ST_Distance(s.point,o.destination)
+	ELSE ST_Distance(l.point,o.destination) END
+	FROM orders o JOIN actors s ON o.restaurant_id=s.id
+	LEFT JOIN locations l ON l.rider_id=o.rider_id AND o.status IN ('READY','PICKED_UP')
+	WHERE o.id=$1`, o.ID)
 	return err
 }
 

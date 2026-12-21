@@ -70,3 +70,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS unique_claim ON offers(order_id) WHERE state I
 CREATE UNIQUE INDEX IF NOT EXISTS occupied ON offers(rider_id,slot) WHERE state IN ('pending','assigned');
 CREATE UNIQUE INDEX IF NOT EXISTS won_once ON offers(order_id) WHERE accepted_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS attempts ON offers(order_id,rider_id,expires_at);
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS position geography(Point,4326);
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS observed_at timestamptz;
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS metres double precision;
+CREATE INDEX IF NOT EXISTS active_trips ON orders(rider_id) WHERE status IN ('READY','PICKED_UP');

@@ -132,6 +132,7 @@ func (a *app) routes() http.Handler {
 	m.Handle("GET /{$}", http.RedirectHandler("/docs", 302))
 	m.Handle("POST /api/orders", endpoint(a.create))
 	m.Handle("GET /api/orders/{id}", endpoint(a.get))
+	m.HandleFunc("GET /api/orders/{id}/track", a.track)
 	m.Handle("POST /api/orders/{id}/status", endpoint(a.status))
 	m.Handle("POST /api/payments/webhook", endpoint(a.pay))
 	m.Handle("POST /api/riders/{id}/location", endpoint(a.location))

@@ -31,15 +31,35 @@ func (a *app) location(w http.ResponseWriter, r *http.Request) error {
 	if decode(r.Body, &in) != nil || !in.valid() || in.Seq != nil && *in.Seq < 0 {
 		return invalid
 	}
-	tag, err := a.db.Exec(r.Context(), `INSERT INTO locations(rider_id,point,seq)
+	ctx := r.Context()
+	err := pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO locations(rider_id,point,seq)
  VALUES($1,ST_SetSRID(ST_MakePoint($2,$3),4326),$4)
  ON CONFLICT(rider_id) DO UPDATE SET point=excluded.point,seq=excluded.seq,seen_at=clock_timestamp()
  WHERE locations.seq IS NULL OR excluded.seq>locations.seq`, r.PathValue("id"), *in.Lng, *in.Lat, in.Seq)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return conflict("stale_location")
+		}
+		rows, err := tx.Query(ctx, "SELECT id FROM orders WHERE rider_id=$1 AND status IN ('READY','PICKED_UP') ORDER BY id FOR UPDATE", r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := record(ctx, tx, order{ID: id}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return conflict("stale_location")
 	}
 	reply(w, 200, map[string]bool{"updated": true})
 	return nil
