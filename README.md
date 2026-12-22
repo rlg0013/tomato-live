@@ -42,7 +42,23 @@ curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" \
   "$BASE_URL/api/orders/$ORDER_ID/track"
 ```
 
-The stream reads committed events every 500 ms. ETA uses geodesic distance, a 1.25 road factor, 5 m/s travel and 90 seconds at pickup. It includes both legs before pickup. Silent riders lose their estimate after 60 seconds. Precise position disappears from the terminal event.
+Subscribers receive a wake after each local commit. The stream also checks for missing events every five seconds, including changes made by another replica. Each client has one buffered wake, reads up to 64 events at a time and resumes by ID. The database retains up to 128 movement events per trip plus state changes. Completion clears precise positions from trip history. An unknown cursor returns the latest snapshot.
+
+ETA uses geodesic distance through remaining stops, a 1.25 road factor and 90 seconds at pickup. It starts at 5 m/s and blends 25% of each new speed sample into the prior estimate. Pings less than two seconds apart do not update speed. Travel speed is bounded to 2–15 m/s for estimation. After 60 seconds of silence, position and ETA are withheld. These are estimates without road or traffic data.
+
+## Ask about an order
+
+```sh
+curl -sS "$BASE_URL/api/support/ask" -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"order_id\":\"$ORDER_ID\",\"question\":\"Why is my order delayed?\"}"
+```
+
+The [local classifier](intent.go) learns English status and delay intents from 26 short examples using multinomial naive Bayes. It needs no model API, credentials or network. This is a narrow classifier with fixed response templates. It does not generate free-form text.
+
+After ownership checks, [support](support.go) invokes `get_order_snapshot` and adds `get_delay_evidence` for delay, uncertain and admin requests. Both tools read one repeatable-read snapshot. The server binds the order ID and returns tool names, an event ID and a timestamp. Questions cannot choose another customer's record or supply an answer. Admins can use the same API for per-order classification. The evaluator cannot mint admin credentials.
+
+Possible observations include pending payment, waiting for restaurant acceptance, preparation beyond a 20-minute internal target, an empty rider search, a pending or expired offer and a stale signal. The code reports UNKNOWN when the records do not explain a delay. It cannot infer traffic, kitchen staffing or a promised arrival time. Terminal codes describe the final state.
 
 ## Design constraints
 
@@ -69,13 +85,14 @@ Set `TEST_DATABASE_URL` to a separate disposable PostGIS database with schema cr
 ```sh
 go vet ./...
 go test -race -count=1 -v ./...
-node scripts/simulate.mjs
-# Wait 60 seconds for prior riders to leave eligibility, or use a clean database.
-node scripts/simulate.mjs --paced
+node scripts/simulate.mjs --seed 11
+node scripts/simulate.mjs --seed 21 --paced
+node scripts/simulate.mjs --seed 22 --paced --stagger
+node scripts/simulate.mjs --seed 24 --paced --saturate
 psql "$DATABASE_URL" -v run="$RUN_UUID" -f scripts/audit.sql
 ```
 
-Set `RUN_UUID` to the UUID from each run and the application database for the audit. Run simulations in isolation. They use 100 moving riders with two slots each, synthetic pickup and an accelerated 5.5-second delivery delay. Location ticks are five seconds apart. Each client polls for offers roughly every 500 ms.
+Set `RUN_UUID` to the UUID from each run. Use the application database for the audit. Seeds select distinct locations and rider paths. Wait 60 seconds before reusing the same area. Use an isolated database with synthetic data. Each run uses 100 moving riders with two slots each, one stream per order and a support check every tenth order. `--concurrency` controls order and offer polling parallelism (default 16). Pings are sent every five seconds. Polls start about 500 ms apart. The simulator accelerates delivery to about 5.5 seconds after pickup. Saturation holds all slots until the 300th order is ready. Compare server-to-stream latency only with synchronized clocks. [Run results and limitations](RESULTS.md).
 
 ### Local observations · 21 December 2026
 
@@ -98,4 +115,4 @@ The [Render web service](https://render.com/docs/free) can sleep and [Neon Free]
 
 ### Remaining work
 
-Grounded AI support and delay classification, route-aware pairing, surge policy, rate limits and tracking retention are pending. Later pushes do not automatically redeploy staging.
+Route-aware pairing, surge policy and rate limits are pending. Later pushes do not automatically redeploy staging. Check the hosted OpenAPI version before using a new endpoint.

@@ -141,6 +141,7 @@ async function place(c, i) {
 }
 
 const deliveries = new Map();
+let holdDeliveries=!!options.saturate;
 async function drive(r) {
   const path = riderPath(r);
   const {offers} = await api(path+"/offers",r);
@@ -157,7 +158,7 @@ async function drive(r) {
     winners.set(o.id,r.id);
     stats.accepted++;
     await change(o.id,r,"PICKED_UP");
-    trips.push({id:o.id,due:options.saturate?Infinity:now()+5500});
+    trips.push({id:o.id,due:holdDeliveries?Infinity:now()+5500});
   }
   while (trips.length && trips[0].due <= now()) {
     await change(trips[0].id,r,"DELIVERED");
@@ -171,7 +172,8 @@ async function poll() {
     const elapsed = now()-start;
     assert(elapsed < (seconds+60)*1000,"drain timed out: "+JSON.stringify(stats));
     await parallel(riders,drive);
-    if(options.saturate&&stats.ready===count&&stats.accepted===200&&stats.delivered===0){
+    if(holdDeliveries&&stats.ready===count&&stats.accepted===200&&stats.delivered===0){
+      holdDeliveries=false;
       console.log("Saturated",JSON.stringify({...stats,waiting:count-stats.accepted}));
       for(const trips of deliveries.values()) for(const trip of trips)trip.due=now()+5500;
     }
