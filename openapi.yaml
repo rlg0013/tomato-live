@@ -1,13 +1,54 @@
 openapi: 3.0.3
 info:
   title: Tomato Live
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Synthetic delivery API. Create actors, authorize with one returned JWT, and switch
     credentials for each role. Money uses integer paise. Coordinates use WGS84.
 security:
   - bearer: []
 paths:
+  /api/support/ask:
+    post:
+      summary: Ask about your delivery or investigate a delay
+      description: |
+        Customers may read only their own orders. Admin requests always run both tools.
+        A local intent classifier selects the read-only tools. The server binds the order ID.
+        Ambiguous questions return a grounded summary and delay evidence.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id, question]
+              properties:
+                order_id: {type: string, format: uuid}
+                question: {type: string, description: Maximum 1024 UTF-8 bytes, example: 'Why is it late?'}
+      responses:
+        '200':
+          description: Evidence from one consistent database snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [order_id, status, intent, answer, tool_calls, event_id, as_of, eta_seconds]
+                properties:
+                  order_id: {type: string, format: uuid}
+                  status: {type: string}
+                  intent: {type: string, enum: [status, delay, fallback]}
+                  answer: {type: string}
+                  eta_seconds: {type: integer, nullable: true}
+                  tool_calls:
+                    type: array
+                    items: {type: string, enum: [get_order_snapshot, get_delay_evidence]}
+                  event_id: {type: integer, format: int64}
+                  as_of: {type: string, format: date-time}
+                  last_ping_at: {type: string, format: date-time}
+                  delay_reason:
+                    type: string
+                    enum: [PAYMENT_PENDING, AWAITING_RESTAURANT, PREP_OVER_TARGET, WAITING_FOR_RIDER, OFFER_PENDING, OFFER_EXPIRED, STALE_SIGNAL, DELIVERED, CANCELLED, UNKNOWN]
+        default: {$ref: '#/components/responses/Error'}
   /healthz:
     get:
       summary: Process liveness without a database call

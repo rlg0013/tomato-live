@@ -135,6 +135,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /api/orders/{id}/track", a.track)
 	m.Handle("POST /api/orders/{id}/status", endpoint(a.status))
 	m.Handle("POST /api/payments/webhook", endpoint(a.pay))
+	m.Handle("POST /api/support/ask", endpoint(a.support))
 	m.Handle("POST /api/riders/{id}/location", endpoint(a.location))
 	m.Handle("GET /api/riders/{id}/offers", endpoint(a.offers))
 	m.Handle("POST /api/riders/{id}/offers/{offerId}/accept", endpoint(a.accept))

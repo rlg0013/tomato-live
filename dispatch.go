@@ -215,9 +215,11 @@ func (a *app) dispatch(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE dispatch_jobs SET due_at=coalesce(
- (SELECT expires_at FROM offers WHERE order_id=$1 AND state='pending'),clock_timestamp()+interval '500 milliseconds')
- WHERE order_id=$1`, id)
+		_, err = tx.Exec(ctx, `WITH current_offer AS (
+ SELECT max(expires_at) AS deadline FROM offers WHERE order_id=$1 AND state='pending')
+ UPDATE dispatch_jobs SET due_at=coalesce(deadline,clock_timestamp()+interval '500 milliseconds'),
+ last_empty_at=CASE WHEN deadline IS NULL THEN clock_timestamp() END
+ FROM current_offer WHERE order_id=$1`, id)
 		return err
 	})
 }

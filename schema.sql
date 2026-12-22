@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS dispatch_jobs (
  due_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX IF NOT EXISTS jobs_due ON dispatch_jobs(due_at);
+ALTER TABLE dispatch_jobs ADD COLUMN IF NOT EXISTS last_empty_at timestamptz;
 CREATE TABLE IF NOT EXISTS locations (
  rider_id uuid PRIMARY KEY REFERENCES actors,
  point geography(Point,4326) NOT NULL,
