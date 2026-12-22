@@ -84,10 +84,31 @@ assert.equal(support.status,"READY");
 assert(support.eta_seconds>0);
 const stream=await fetch(base+path+"/track",{headers:{Authorization:"Bearer "+c.token},signal:AbortSignal.timeout(20000)});
 assert.match(stream.headers.get("content-type"),/text\/event-stream/);
+const reader=stream.body.pipeThrough(new TextDecoderStream()).getReader();
+let buffer="";
+async function nextEvent(){
+  for(;;){
+    const boundary=buffer.indexOf("\n\n");
+    if(boundary>=0){
+      const data=buffer.slice(0,boundary).split("\n").find(line=>line.startsWith("data: "));
+      buffer=buffer.slice(boundary+2);
+      if(data) return JSON.parse(data.slice(6));
+      continue;
+    }
+    const {done,value}=await reader.read();
+    assert(!done,"stream ended early");
+    buffer+=value;
+  }
+}
+const events=[await nextEvent()];
+assert.equal(events[0].eta_seconds,support.eta_seconds);
 await change(r,"PICKED_UP");
+events.push(await nextEvent());
 await api(rider+"/location",r,{lat:near.lat+0.004,lng:near.lng});
+events.push(await nextEvent());
 await change(r,"DELIVERED");
-const events=(await stream.text()).split("\n").filter(x=>x.startsWith("data: ")).map(x=>JSON.parse(x.slice(6)));
+events.push(await nextEvent());
+await reader.cancel();
 assert.equal(events[0].status,"READY");
 assert.equal(events.at(-1).status,"DELIVERED");
 assert.equal(events.at(-1).lat,undefined);

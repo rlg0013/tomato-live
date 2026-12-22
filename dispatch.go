@@ -32,10 +32,16 @@ func (a *app) location(w http.ResponseWriter, r *http.Request) error {
 		return invalid
 	}
 	ctx := r.Context()
+	var changed []string
 	err := pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO locations(rider_id,point,seq)
  VALUES($1,ST_SetSRID(ST_MakePoint($2,$3),4326),$4)
- ON CONFLICT(rider_id) DO UPDATE SET point=excluded.point,seq=excluded.seq,seen_at=clock_timestamp()
+ ON CONFLICT(rider_id) DO UPDATE SET point=excluded.point,seq=excluded.seq,seen_at=clock_timestamp(),
+ speed_mps=CASE
+ WHEN excluded.seen_at-locations.seen_at>=interval '60 seconds' THEN NULL
+ WHEN excluded.seen_at-locations.seen_at<interval '2 seconds' THEN locations.speed_mps
+ ELSE 0.75*coalesce(locations.speed_mps,5)+0.25*least(15,
+ ST_Distance(locations.point,excluded.point)/extract(epoch FROM excluded.seen_at-locations.seen_at)) END
  WHERE locations.seq IS NULL OR excluded.seq>locations.seq`, r.PathValue("id"), *in.Lng, *in.Lat, in.Seq)
 		if err != nil {
 			return err
@@ -51,8 +57,13 @@ func (a *app) location(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		changed = ids
 		for _, id := range ids {
-			if err := record(ctx, tx, order{ID: id}); err != nil {
+			if err := record(ctx, tx, id, true); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM order_events WHERE order_id=$1 AND movement
+ AND id <= (SELECT id FROM order_events WHERE order_id=$1 AND movement ORDER BY id DESC OFFSET 128 LIMIT 1)`, id); err != nil {
 				return err
 			}
 		}
@@ -60,6 +71,9 @@ func (a *app) location(w http.ResponseWriter, r *http.Request) error {
 	})
 	if err != nil {
 		return err
+	}
+	for _, id := range changed {
+		a.streams.signal(id)
 	}
 	reply(w, 200, map[string]bool{"updated": true})
 	return nil
@@ -136,11 +150,12 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) error {
 		if _, err = tx.Exec(ctx, "UPDATE orders SET rider_id=$2,updated_at=clock_timestamp() WHERE id=$1", oid, rider); err != nil {
 			return err
 		}
-		return record(ctx, tx, o)
+		return record(ctx, tx, o.ID, false)
 	})
 	if err != nil {
 		return err
 	}
+	a.streams.signal(o.ID)
 	reply(w, 200, o)
 	return nil
 }

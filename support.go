@@ -33,9 +33,9 @@ type orderTools struct {
 func (t orderTools) snapshot(ctx context.Context, out *supportResult) error {
 	var paid, assigned bool
 	var u update
-	err := t.tx.QueryRow(ctx, `SELECT o.status,o.paid,o.rider_id IS NOT NULL,e.id,e.observed_at,e.metres,transaction_timestamp()
+	err := t.tx.QueryRow(ctx, `SELECT o.status,o.paid,o.rider_id IS NOT NULL,e.id,e.observed_at,e.metres,e.speed_mps,transaction_timestamp()
  FROM orders o JOIN LATERAL (SELECT * FROM order_events WHERE order_id=o.id ORDER BY id DESC LIMIT 1) e ON true
- WHERE o.id=$1`, t.id).Scan(&u.Status, &paid, &assigned, &out.Event, &u.Seen, &u.Metres, &out.AsOf)
+ WHERE o.id=$1`, t.id).Scan(&u.Status, &paid, &assigned, &out.Event, &u.Seen, &u.Metres, &u.Speed, &out.AsOf)
 	if err != nil {
 		return err
 	}

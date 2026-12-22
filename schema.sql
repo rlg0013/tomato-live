@@ -75,3 +75,6 @@ ALTER TABLE order_events ADD COLUMN IF NOT EXISTS position geography(Point,4326)
 ALTER TABLE order_events ADD COLUMN IF NOT EXISTS observed_at timestamptz;
 ALTER TABLE order_events ADD COLUMN IF NOT EXISTS metres double precision;
 CREATE INDEX IF NOT EXISTS active_trips ON orders(rider_id) WHERE status IN ('READY','PICKED_UP');
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS speed_mps double precision;
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS speed_mps double precision;
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS movement boolean NOT NULL DEFAULT false;

@@ -26,6 +26,7 @@ type app struct {
 	key, secret []byte
 	eval        bool
 	wake        chan struct{}
+	streams     subscriptions
 }
 
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
@@ -53,7 +54,7 @@ func main() {
 	if err = migrate(ctx, db); err != nil {
 		log.Fatal(err)
 	}
-	a := app{db, []byte(key), []byte(secret), os.Getenv("ENABLE_EVAL") == "true", make(chan struct{}, 1)}
+	a := app{db: db, key: []byte(key), secret: []byte(secret), eval: os.Getenv("ENABLE_EVAL") == "true", wake: make(chan struct{}, 1)}
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"

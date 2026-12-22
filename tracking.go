@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +21,7 @@ type update struct {
 	Lng    *float64   `json:"lng,omitempty"`
 	Seen   *time.Time `json:"observed_at,omitempty"`
 	Metres *float64   `json:"-"`
+	Speed  *float64   `json:"-"`
 	ETA    *int       `json:"eta_seconds"`
 	Stale  bool       `json:"stale"`
 }
@@ -35,8 +37,11 @@ func (u *update) estimate(now time.Time) {
 		u.Lng = nil
 		return
 	}
-	// Simple baseline: road distance factor 1.25, speed 5 m/s, pickup dwell 90 s.
-	sec := int(math.Ceil(*u.Metres * 1.25 / 5))
+	speed := 5.0
+	if u.Speed != nil {
+		speed = max(2, min(15, *u.Speed))
+	}
+	sec := int(math.Ceil(*u.Metres * 1.25 / speed))
 	if u.Status == "READY" {
 		sec += 90
 	}
@@ -44,8 +49,9 @@ func (u *update) estimate(now time.Time) {
 }
 
 func (a *app) updates(ctx context.Context, id string, after int64) ([]update, error) {
-	query := `SELECT id,status,ST_Y(position::geometry),ST_X(position::geometry),observed_at,metres
- FROM order_events WHERE order_id=$1 AND id>$2 `
+	query := `SELECT id,status,ST_Y(position::geometry),ST_X(position::geometry),observed_at,metres,speed_mps
+ FROM order_events WHERE order_id=$1 AND id>$2
+ AND (position IS NULL OR EXISTS(SELECT FROM orders WHERE id=$1 AND status IN ('READY','PICKED_UP'))) `
 	if after == 0 {
 		query += " ORDER BY id DESC LIMIT 1"
 	} else {
@@ -57,9 +63,48 @@ func (a *app) updates(ctx context.Context, id string, after int64) ([]update, er
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (update, error) {
 		var u update
-		err := row.Scan(&u.ID, &u.Status, &u.Lat, &u.Lng, &u.Seen, &u.Metres)
+		err := row.Scan(&u.ID, &u.Status, &u.Lat, &u.Lng, &u.Seen, &u.Metres, &u.Speed)
 		return u, err
 	})
+}
+
+// Notifications carry no personal data. One pending wake is enough because
+// the subscriber reads every committed event after its durable cursor.
+type subscriptions struct {
+	mu     sync.Mutex
+	orders map[string]map[chan struct{}]bool
+}
+
+func (s *subscriptions) subscribe(id string) (<-chan struct{}, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.orders == nil {
+		s.orders = make(map[string]map[chan struct{}]bool)
+	}
+	if s.orders[id] == nil {
+		s.orders[id] = make(map[chan struct{}]bool)
+	}
+	ch := make(chan struct{}, 1)
+	s.orders[id][ch] = true
+	return ch, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.orders[id], ch)
+		if len(s.orders[id]) == 0 {
+			delete(s.orders, id)
+		}
+	}
+}
+
+func (s *subscriptions) signal(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ch := range s.orders[id] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (a *app) track(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +124,7 @@ func (a *app) track(w http.ResponseWriter, r *http.Request) {
 			return invalid
 		}
 		var owner string
-		if err = a.db.QueryRow(r.Context(), "SELECT customer_id FROM orders WHERE id=$1", id).Scan(&owner); err != nil {
+		if err = a.db.QueryRow(r.Context(), "SELECT customer_id,id FROM orders WHERE id=$1", id).Scan(&owner, &id); err != nil {
 			return err
 		}
 		if owner != c.Subject {
@@ -107,6 +152,8 @@ func (a *app) track(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithDeadline(r.Context(), c.ExpiresAt.Time)
 	defer cancel()
+	wake, unsubscribe := a.streams.subscribe(id)
+	defer unsubscribe()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	rc := http.NewResponseController(w)
@@ -119,11 +166,23 @@ func (a *app) track(w http.ResponseWriter, r *http.Request) {
 	if !send("retry: 1500\n\n") {
 		return
 	}
-	tick := time.NewTicker(500 * time.Millisecond)
+	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	var prev update
+	if cursor > 0 {
+		latest, err := a.updates(ctx, id, 0)
+		if err != nil || len(latest) == 0 {
+			return
+		}
+		if latest[0].ID == cursor {
+			prev = latest[0]
+			if prev.Status == "DELIVERED" || prev.Status == "CANCELLED" {
+				cursor = 0
+			}
+		}
+	}
 	for {
 		items, err := a.updates(ctx, id, cursor)
 		if err != nil {
@@ -146,6 +205,10 @@ func (a *app) track(w http.ResponseWriter, r *http.Request) {
 		if len(items) == 64 {
 			continue
 		}
+		var staleAt <-chan time.Time
+		if prev.Seen != nil && !prev.Stale {
+			staleAt = time.After(time.Until(prev.Seen.Add(time.Minute)))
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -154,6 +217,8 @@ func (a *app) track(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-tick.C:
+		case <-wake:
+		case <-staleAt:
 		}
 	}
 }

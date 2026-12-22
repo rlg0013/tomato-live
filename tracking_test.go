@@ -79,13 +79,39 @@ func TestLiveStream(t *testing.T) {
 	resumed, closeSecond := connect(cursor)
 	defer closeSecond()
 	_, moved := read(resumed)
-	_, picked := read(resumed)
+	pickedCursor, picked := read(resumed)
 	if moved.Lat == nil || *moved.Lat != 28.611 || moved.ETA == nil || *moved.ETA >= *initial.ETA || picked.Status != "PICKED_UP" {
 		t.Fatal(moved, picked)
 	}
+	closeSecond()
+	if _, err := a.db.Exec(context.Background(), "UPDATE order_events SET observed_at=now()-interval '61 seconds' WHERE order_id=$1 AND position IS NOT NULL", o.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale, closeStale := connect(pickedCursor)
+	defer closeStale()
+	_, lost := read(stale)
+	if !lost.Stale || lost.Lat != nil || lost.ETA != nil {
+		t.Fatal("missing signal loss on resume", lost)
+	}
+	ping(`{"lat":28.612,"lng":77.21}`)
+	_, restored := read(stale)
+	if restored.Stale || restored.ETA == nil {
+		t.Fatal("no recovery", restored)
+	}
 	status("DELIVERED")
-	_, last := read(resumed)
+	_, last := read(stale)
 	if last.Status != "DELIVERED" || last.Lat != nil || last.ETA != nil {
 		t.Fatal(last)
+	}
+	replay, closeReplay := connect(cursor)
+	defer closeReplay()
+	for {
+		_, event := read(replay)
+		if event.Lat != nil || event.Lng != nil || event.ETA != nil {
+			t.Fatal("historical position exposed", event)
+		}
+		if event.Status == "DELIVERED" {
+			break
+		}
 	}
 }

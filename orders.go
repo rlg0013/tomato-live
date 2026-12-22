@@ -27,14 +27,14 @@ func (o *order) load(row pgx.Row) error {
 	return row.Scan(&o.ID, &o.Status, &o.Total, &o.Paid, &o.Customer, &o.Restaurant, &o.Rider)
 }
 
-func record(ctx context.Context, tx pgx.Tx, o order) error {
-	_, err := tx.Exec(ctx, `INSERT INTO order_events(order_id,status,position,observed_at,metres)
-	SELECT o.id,o.status,l.point,l.seen_at,
+func record(ctx context.Context, tx pgx.Tx, id string, movement bool) error {
+	_, err := tx.Exec(ctx, `INSERT INTO order_events(order_id,status,position,observed_at,speed_mps,movement,metres)
+	SELECT o.id,o.status,l.point,l.seen_at,l.speed_mps,$2,
 	CASE WHEN o.status='READY' THEN ST_Distance(l.point,s.point)+ST_Distance(s.point,o.destination)
 	ELSE ST_Distance(l.point,o.destination) END
 	FROM orders o JOIN actors s ON o.restaurant_id=s.id
 	LEFT JOIN locations l ON l.rider_id=o.rider_id AND o.status IN ('READY','PICKED_UP')
-	WHERE o.id=$1`, o.ID)
+	WHERE o.id=$1`, id, movement)
 	return err
 }
 
@@ -69,7 +69,7 @@ func (a *app) create(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if tag.RowsAffected() == 1 {
-			return record(ctx, tx, o)
+			return record(ctx, tx, o.ID, false)
 		}
 		// A separate statement sees the row even if a concurrent insert just committed.
 		var prev []byte
@@ -170,6 +170,9 @@ func (a *app) status(w http.ResponseWriter, r *http.Request) error {
 		}
 		o.Status = in.Status
 		if o.Status == "DELIVERED" || o.Status == "CANCELLED" {
+			if _, err := tx.Exec(ctx, `UPDATE order_events SET position=NULL,observed_at=NULL,metres=NULL,speed_mps=NULL WHERE order_id=$1 AND position IS NOT NULL`, id); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, "UPDATE offers SET state='released',released_at=clock_timestamp() WHERE order_id=$1 AND state IN ('pending','assigned')", id); err != nil {
 				return err
 			}
@@ -182,11 +185,12 @@ func (a *app) status(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
-		return record(ctx, tx, o)
+		return record(ctx, tx, o.ID, false)
 	})
 	if err != nil {
 		return err
 	}
+	a.streams.signal(o.ID)
 	if o.Status == "READY" {
 		// The committed job is durable. A single wake drains all due jobs.
 		select {
