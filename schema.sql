@@ -1,4 +1,8 @@
 CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE TABLE IF NOT EXISTS request_buckets (
+ principal text NOT NULL, route text NOT NULL, window_start timestamptz NOT NULL,
+ hits integer NOT NULL, PRIMARY KEY(principal,route)
+);
 CREATE TABLE IF NOT EXISTS actors (
  id uuid PRIMARY KEY,
  role text NOT NULL CHECK (role IN ('customer','restaurant','rider','admin')),
@@ -78,3 +82,13 @@ CREATE INDEX IF NOT EXISTS active_trips ON orders(rider_id) WHERE status IN ('RE
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS speed_mps double precision;
 ALTER TABLE order_events ADD COLUMN IF NOT EXISTS speed_mps double precision;
 ALTER TABLE order_events ADD COLUMN IF NOT EXISTS movement boolean NOT NULL DEFAULT false;
+
+ALTER TABLE dispatch_jobs ADD COLUMN IF NOT EXISTS queued_at timestamptz NOT NULL DEFAULT statement_timestamp();
+ALTER TABLE dispatch_jobs ADD COLUMN IF NOT EXISTS shortage_since timestamptz;
+ALTER TABLE offers ADD COLUMN IF NOT EXISTS radius_m int NOT NULL DEFAULT 5000;
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS extra_dwell int NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS rider_routes (
+ rider_id uuid PRIMARY KEY REFERENCES actors,
+ version bigint NOT NULL,
+ stops jsonb NOT NULL
+);

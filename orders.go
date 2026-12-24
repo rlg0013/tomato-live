@@ -28,13 +28,16 @@ func (o *order) load(row pgx.Row) error {
 }
 
 func record(ctx context.Context, tx pgx.Tx, id string, movement bool) error {
-	_, err := tx.Exec(ctx, `INSERT INTO order_events(order_id,status,position,observed_at,speed_mps,movement,metres)
-	SELECT o.id,o.status,l.point,l.seen_at,l.speed_mps,$2,
+	return recordLeg(ctx, tx, id, movement, nil, 0)
+}
+func recordLeg(ctx context.Context, tx pgx.Tx, id string, movement bool, distance *float64, extra int) error {
+	_, err := tx.Exec(ctx, `INSERT INTO order_events(order_id,status,position,observed_at,speed_mps,movement,extra_dwell,metres)
+	SELECT o.id,o.status,l.point,l.seen_at,l.speed_mps,$2,$4,coalesce($3::float8,
 	CASE WHEN o.status='READY' THEN ST_Distance(l.point,s.point)+ST_Distance(s.point,o.destination)
-	ELSE ST_Distance(l.point,o.destination) END
+	ELSE ST_Distance(l.point,o.destination) END)
 	FROM orders o JOIN actors s ON o.restaurant_id=s.id
 	LEFT JOIN locations l ON l.rider_id=o.rider_id AND o.status IN ('READY','PICKED_UP')
-	WHERE o.id=$1`, id, movement)
+	WHERE o.id=$1`, id, movement, distance, extra)
 	return err
 }
 
@@ -60,6 +63,7 @@ func (a *app) create(w http.ResponseWriter, r *http.Request) error {
 		lng, lat = in.Dropoff.Lng, in.Dropoff.Lat
 	}
 	ctx := r.Context()
+
 	err = pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO orders(id,customer_id,restaurant_id,idem_key,request_hash,total,destination)
  SELECT $1,c.id,s.id,$4,$5,$6,COALESCE(ST_SetSRID(ST_MakePoint($7::float8,$8::float8),4326)::geography,c.point)
@@ -161,12 +165,18 @@ func (a *app) status(w http.ResponseWriter, r *http.Request) error {
 	}
 	var o order
 	ctx := r.Context()
+	var changed []string
 	err = pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
-		if err := o.load(tx.QueryRow(ctx, selectOrder+" FOR UPDATE", id)); err != nil {
+		if err := o.load(tx.QueryRow(ctx, selectOrder+" FOR NO KEY UPDATE", id)); err != nil {
 			return err
 		}
 		if err := o.transition(c, in.Status); err != nil {
 			return err
+		}
+		if o.Rider != "" {
+			if err := lockRider(ctx, tx, o.Rider); err != nil {
+				return err
+			}
 		}
 		o.Status = in.Status
 		if o.Status == "DELIVERED" || o.Status == "CANCELLED" {
@@ -185,10 +195,20 @@ func (a *app) status(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		if o.Rider != "" {
+			var e error
+			changed, e = refreshRoute(ctx, tx, o.Rider, false, false)
+			if e != nil || o.Status == "PICKED_UP" {
+				return e
+			}
+		}
 		return record(ctx, tx, o.ID, false)
 	})
 	if err != nil {
 		return err
+	}
+	for _, cid := range changed {
+		a.streams.signal(cid)
 	}
 	a.streams.signal(o.ID)
 	if o.Status == "READY" {

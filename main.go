@@ -125,21 +125,23 @@ func decode(body io.Reader, dst any) error {
 }
 func (a *app) routes() http.Handler {
 	m := http.NewServeMux()
+	handle := func(pattern string, h http.Handler) { m.Handle(pattern, a.limited(pattern, h)) }
 	m.HandleFunc("GET /docs", docs)
 	m.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
 		w.Write(spec)
 	})
 	m.Handle("GET /{$}", http.RedirectHandler("/docs", 302))
-	m.Handle("POST /api/orders", endpoint(a.create))
-	m.Handle("GET /api/orders/{id}", endpoint(a.get))
-	m.HandleFunc("GET /api/orders/{id}/track", a.track)
-	m.Handle("POST /api/orders/{id}/status", endpoint(a.status))
-	m.Handle("POST /api/payments/webhook", endpoint(a.pay))
-	m.Handle("POST /api/support/ask", endpoint(a.support))
-	m.Handle("POST /api/riders/{id}/location", endpoint(a.location))
-	m.Handle("GET /api/riders/{id}/offers", endpoint(a.offers))
-	m.Handle("POST /api/riders/{id}/offers/{offerId}/accept", endpoint(a.accept))
+	handle("POST /api/orders", endpoint(a.create))
+	handle("GET /api/orders/{id}", endpoint(a.get))
+	handle("GET /api/orders/{id}/track", http.HandlerFunc(a.track))
+	handle("POST /api/orders/{id}/status", endpoint(a.status))
+	handle("POST /api/payments/webhook", endpoint(a.pay))
+	handle("POST /api/support/ask", endpoint(a.support))
+	handle("POST /api/riders/{id}/location", endpoint(a.location))
+	handle("GET /api/riders/{id}/route", endpoint(a.route))
+	handle("GET /api/riders/{id}/offers", endpoint(a.offers))
+	handle("POST /api/riders/{id}/offers/{offerId}/accept", endpoint(a.accept))
 	// Periodic platform liveness probes must not keep a serverless database awake.
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"status": "ok"})
@@ -152,7 +154,7 @@ func (a *app) routes() http.Handler {
 		return nil
 	}))
 	if a.eval {
-		m.Handle("POST /api/eval/actors", endpoint(a.actors))
+		handle("POST /api/eval/actors", endpoint(a.actors))
 	}
 	m.Handle("/", endpoint(func(w http.ResponseWriter, r *http.Request) error { return missing }))
 	return m

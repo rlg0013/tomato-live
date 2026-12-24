@@ -15,6 +15,7 @@ import (
 )
 
 type update struct {
+	Extra  int        `json:"-"`
 	ID     int64      `json:"-"`
 	Status string     `json:"status"`
 	Lat    *float64   `json:"lat,omitempty"`
@@ -45,11 +46,12 @@ func (u *update) estimate(now time.Time) {
 	if u.Status == "READY" {
 		sec += 90
 	}
+	sec += u.Extra
 	u.ETA = &sec
 }
 
 func (a *app) updates(ctx context.Context, id string, after int64) ([]update, error) {
-	query := `SELECT id,status,ST_Y(position::geometry),ST_X(position::geometry),observed_at,metres,speed_mps
+	query := `SELECT id,status,ST_Y(position::geometry),ST_X(position::geometry),observed_at,metres,speed_mps,extra_dwell
  FROM order_events WHERE order_id=$1 AND id>$2
  AND (position IS NULL OR EXISTS(SELECT FROM orders WHERE id=$1 AND status IN ('READY','PICKED_UP'))) `
 	if after == 0 {
@@ -63,7 +65,7 @@ func (a *app) updates(ctx context.Context, id string, after int64) ([]update, er
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (update, error) {
 		var u update
-		err := row.Scan(&u.ID, &u.Status, &u.Lat, &u.Lng, &u.Seen, &u.Metres, &u.Speed)
+		err := row.Scan(&u.ID, &u.Status, &u.Lat, &u.Lng, &u.Seen, &u.Metres, &u.Speed, &u.Extra)
 		return u, err
 	})
 }

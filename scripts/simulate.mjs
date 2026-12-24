@@ -22,7 +22,7 @@ const seconds = paced ? 120 : 10;
 const near = {lat: 26+Math.floor(seed/32)*0.15, lng: 75+(seed%32)*0.15};
 const run = randomUUID();
 const stats = {run,seed,concurrency,stagger:!!options.stagger,count,seconds,pings:0,created:0,ready:0,accepted:0,delivered:0,
-  streams:0,supportChecks:0,activeStreams:0,peakStreams:0};
+  routeWithdrawals:0,streams:0,supportChecks:0,activeStreams:0,peakStreams:0};
 const readyAt = new Map(), winners = new Map(), latencies = [];
 const pingLatency=[],streamLag=[],streams=[];
 const now = () => performance.now();
@@ -37,6 +37,10 @@ async function api(path, actor, payload, headers = {}) {
     signal: AbortSignal.timeout(15000)
   });
   const result = await res.json();
+  if (res.status===409 && path.endsWith("/accept") && result.error?.code==="route_incompatible") {
+    stats.routeWithdrawals++;
+    return null;
+  }
   if (!res.ok) throw Error(path + " " + res.status + " " + JSON.stringify(result));
   return result;
 }
@@ -86,7 +90,7 @@ async function follow(id,c){
   assert.equal(res.status,200);
   stats.activeStreams++;
   stats.peakStreams=Math.max(stats.peakStreams,stats.activeStreams);
-  let buf="",last=0,terminal=false,pickup=false;
+  let lastPing,buf="",last=0,terminal=false,pickup=false;
   for await (const chunk of res.body.pipeThrough(new TextDecoderStream())){
     buf+=chunk;
     const frames=buf.split("\n\n");
@@ -99,10 +103,11 @@ async function follow(id,c){
       assert(cursor>=last);
       last=cursor;
       if(event.status==="PICKED_UP"){
-        // First pickup uses the previous location. Later positions are new pings.
-        if(pickup&&event.observed_at&&event.lat!==undefined){
+        // A route refresh can reuse the same GPS fix. Count only new observations.
+        if(pickup&&event.observed_at!==lastPing&&event.observed_at&&event.lat!==undefined){
           streamLag.push(Date.now()-Date.parse(event.observed_at));
         }
+        lastPing=event.observed_at;
         pickup=true;
       }
       if(event.status==="DELIVERED"){
@@ -152,12 +157,13 @@ async function drive(r) {
     assert(readyAt.has(f.order_id), "unexpected order from another run");
     latencies.push(now()-readyAt.get(f.order_id));
     const o = await api(path+"/offers/"+f.offer_id+"/accept",r,{});
+    if(!o) continue; // The worker must reoffer this order before the drain deadline.
     assert.equal(o.id,f.order_id);
     assert.equal(o.rider_id,r.id);
     assert(!winners.has(o.id), "duplicate assignment");
     winners.set(o.id,r.id);
     stats.accepted++;
-    await change(o.id,r,"PICKED_UP");
+    if(!holdDeliveries) await change(o.id,r,"PICKED_UP");
     trips.push({id:o.id,due:holdDeliveries?Infinity:now()+5500});
   }
   while (trips.length && trips[0].due <= now()) {
@@ -175,7 +181,13 @@ async function poll() {
     if(holdDeliveries&&stats.ready===count&&stats.accepted===200&&stats.delivered===0){
       holdDeliveries=false;
       console.log("Saturated",JSON.stringify({...stats,waiting:count-stats.accepted}));
-      for(const trips of deliveries.values()) for(const trip of trips)trip.due=now()+5500;
+      // Hold at the restaurant so all 200 slots are tested before riders depart.
+      await parallel(riders, async r=>{
+        for(const trip of deliveries.get(r.id)){
+          await change(trip.id,r,"PICKED_UP");
+          trip.due=now()+5500;
+        }
+      });
     }
     await until(elapsed + 500);
   }

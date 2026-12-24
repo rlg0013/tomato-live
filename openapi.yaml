@@ -1,10 +1,12 @@
 openapi: 3.0.3
 info:
   title: Tomato Live
-  version: 0.2.0
+  version: 0.3.0
   description: |
-    Synthetic delivery API. Create actors, authorize with one returned JWT, and switch
-    credentials for each role. Money uses integer paise. Coordinates use WGS84.
+    Synthetic delivery API. Create actors, authorize with one returned JWT, and switch roles.
+    API requests have per-minute limits per principal and operation. A 429 response includes
+    Retry-After in seconds. Check RateLimit-Limit and RateLimit-Remaining before retrying.
+    Money uses integer paise. Coordinates use WGS84.
 security:
   - bearer: []
 paths:
@@ -196,6 +198,27 @@ paths:
       responses:
         '200': {description: Location updated}
         default: {$ref: '#/components/responses/Error'}
+  /api/riders/{id}/route:
+    get:
+      summary: Get your remaining stops in recommended visit order
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      responses:
+        '200':
+          description: Version changes when the sequence changes. No stops before assignment.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: {type: integer, format: int64}
+                  stops:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        order_id: {type: string, format: uuid}
+                        kind: {type: string, enum: [pickup, dropoff]}
+        default: {$ref: '#/components/responses/Error'}
   /api/riders/{id}/offers:
     get:
       summary: List own unexpired offers
@@ -213,12 +236,14 @@ paths:
                     items:
                       type: object
                       properties:
+                        radius_m: {type: integer, enum: [5000, 7500, 10000]}
                         offer_id: {type: string, format: uuid}
                         order_id: {type: string, format: uuid}
         default: {$ref: '#/components/responses/Error'}
   /api/riders/{id}/offers/{offerId}/accept:
     post:
       summary: Accept a reservation before its 30-second deadline
+      description: A 409 route_incompatible means new movement invalidated the pair. The order returns to dispatch.
       parameters:
         - {$ref: '#/components/parameters/ID'}
         - {name: offerId, in: path, required: true, schema: {type: string, format: uuid}}

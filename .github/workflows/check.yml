@@ -40,6 +40,7 @@ jobs:
           trap 'docker logs tomato' EXIT
           curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/healthz
           node scripts/smoke.mjs --timeout
+          node scripts/bonuses.mjs
           node scripts/simulate.mjs --seed 41 --paced | tee "$RUNNER_TEMP/dispatch.log"
           run_id=$(awk '/^Run / {print $2}' "$RUNNER_TEMP/dispatch.log")
           result=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -v run="$run_id" -f scripts/audit.sql)

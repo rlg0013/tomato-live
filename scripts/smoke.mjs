@@ -3,21 +3,9 @@ import {createHmac,randomUUID} from "node:crypto";
 import {setTimeout as sleep} from "node:timers/promises";
 import assert from "node:assert/strict";
 
-const base = process.env.BASE_URL || "http://127.0.0.1:8080";
+import {api,base} from "./api.mjs";
 const secret = process.env.WEBHOOK_SECRET;
 assert(secret, "Set WEBHOOK_SECRET");
-async function api(path,actor,body,headers={},expected=200){
-  if (actor) headers.Authorization="Bearer "+actor.token;
-  const res=await fetch(base+path,{
-    method:body?"POST":"GET",
-    body:typeof body==="string"?body:JSON.stringify(body ?? undefined),
-    headers:{"Content-Type":"application/json",...headers},
-    signal:AbortSignal.timeout(90000)
-  });
-  const result=await res.json();
-  assert.equal(res.status,expected,path+" returned "+res.status+" "+(result.error?.code||""));
-  return result;
-}
 assert.equal((await api("/healthz")).status,"ok");
 assert.equal((await api("/readyz")).status,"ok");
 for (const [route,marker] of [["/docs","SwaggerUIBundle"],["/openapi.yaml","/api/orders"]]){
