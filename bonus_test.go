@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"github.com/google/uuid"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,4 +184,19 @@ func TestDetourWithdrawalRequeues(t *testing.T) {
 		t.Fatal(retry)
 	}
 	expect(t, take(h, next, retry[0]), 200, nil)
+}
+
+func TestAcceptConsumesClientBody(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	v := seed(t, h, 1)["riders"][0]
+	body := strings.NewReader("{}")
+	req := httptest.NewRequest("POST", riderPath(v)+"/offers/"+uuid.NewString()+"/accept", body)
+	req.Header.Set("Authorization", "Bearer "+v.Token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	expect(t, w, 404, nil)
+	if body.Len() != 0 {
+		t.Fatal("body left unread on close")
+	}
 }

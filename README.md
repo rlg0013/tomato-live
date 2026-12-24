@@ -74,7 +74,7 @@ Possible observations include pending payment, waiting for restaurant acceptance
 |---|---|
 | [Creation and status](orders.go) | Unique customer/key and normalized request hash. READY, status event and job commit together. |
 | [Webhook](payment.go) | HMAC over original bytes, five-minute timestamp tolerance, amount match, unique event and order. A late payment cannot reopen a cancellation. |
-| [Worker](dispatch.go) | Claim a due job using SKIP LOCKED, then lock its order. Filter fresh points within 5 km. Prefer untried nearest riders. Reserve one numbered slot for 30 seconds. Retry empty searches after 500 ms. |
+| [Worker](dispatch.go) | Claim a due job using SKIP LOCKED, then lock its order. Start with fresh points within 5 km. Prefer untried nearest riders. Reserve one numbered slot for 30 seconds. Retry empty searches after 500 ms. |
 | [Concurrency](schema.sql) | Partial unique indexes constrain both live claims per order and live claims per rider slot. Acceptance checks wall time after locking. Expiry and acceptance serialize on the order. |
 | [Tracking](tracking.go) | Customer ownership check, ordered event IDs, bounded reads, write deadline and reconnect cursor. |
 
@@ -113,6 +113,24 @@ Before switching databases, run `psql -X -f scripts/preflight.sql` with the targ
 
 The [Render web service](https://render.com/docs/free) can sleep and [Neon Free](https://neon.com/docs/introduction/plans) has monthly compute and transfer limits. Avoid keep-alives. Use local PostGIS for load testing.
 
-### Remaining work
+### Reproduce the three bonuses
 
-Route-aware pairing, surge policy and rate limits are pending. Later pushes do not automatically redeploy staging. Check the hosted OpenAPI version before using a new endpoint.
+Run `node scripts/bonuses.mjs` with the same environment as the smoke test. For a quick repeat change `DEMO_LNG` by at least 0.25 degrees to avoid other fresh riders. The script checks actual API results and exits on a failed assertion. The public demo runs on fixed synthetic coordinates. Use an isolated database for simultaneous tests.
+
+- **Two-order routing.** Read `GET /api/riders/{id}/route` with the rider JWT. The [planner](route.go) considers up to six pickup-before-delivery sequences and chooses the shortest eligible route. The demo checks a four-stop pair, an ETA change from 924 to 1,014 seconds, a version change and an opposite drop that goes to the farther rider even though the nearest rider has a free slot. The rider sees order IDs and stop kinds. Customers see only their own tracking data.
+- **Local shortages.** The [worker](dispatch.go) counts waiting READY orders without pending offers and free slots on fresh riders within 5 km of the shop. If demand exceeds supply, the job starts a timer. The radius expands to 7.5 km at two seconds and 10 km at five. Equality preserves the timer and surplus resets it. Jobs run in due-time order, oldest queued first for ties. The same rider about 6.1 km away receives no initial offer and then gets one marked `radius_m: 7500`. [Tests](bonus_test.go) cover both steps and recovery.
+- **Shared limits.** [Postgres counters](limit.go) use fixed UTC minute boundaries and a separate budget per operation and JWT subject. Support allows 30 requests, other authenticated operations 600. The peer address is used for actor creation (30), payment (3,000) and unauthenticated calls. Forwarded headers are ignored, so a shared proxy may share a budget. A 429 returns `Retry-After` in seconds. The demo verifies another customer and another route still work. This is application throttling. It adds one database write per request and allows bursts across minute boundaries.
+
+A second job must add at most 180 estimated seconds to **each** solo trip at admission. We use spherical distances, the latest speed and one dwell per remaining pickup. A confirmed pickup newer than GPS anchors the route at the shop without fabricating a GPS sample. Assignment, movement and progress serialize on the rider and refresh affected ETAs. A changed sequence increments the route version. A new fix that invalidates a pending pair can return `409 route_incompatible` on acceptance. The transaction releases that reservation and requeues the order. A rider should refresh offers. Already accepted deliveries continue even when actual delays exceed estimates. Stop order is advisory. The planner caps simultaneous trips at two even for larger configured capacities.
+
+### Release verification · 24 December
+
+Local PostGIS, 100 moving riders, capacity two. Timings include client polling. All scenarios ended with one assignment and one completed tracking stream per order. The [SQL audit](scripts/audit.sql) found zero duplicate winners, late accepts, excess occupancy or open claims in these runs.
+
+| Seed and arrivals | Accepted / delivered at cutoff | Final deliveries | Offer p95 | New fix to stream p95 |
+|---|---:|---:|---:|---:|
+| 61 · 200 in 10 s | 193 / 80 | 200 in 16.254 s | 520 ms | 80 ms |
+| 62 · 300 in 120 s | 300 / 286 | 300 in 125.970 s | 508 ms | 53 ms |
+| 66 · 300 in 120 s, pickups held | 200 / 0 | 300 in 132.803 s | 40.162 s | 52 ms |
+
+Seed 62 includes four withdrawn offers and their successful replacements, giving 304 offer samples. Seed 66 deliberately holds 200 slots with 100 orders waiting. It measures queueing under exhausted supply. The paced and held runs overlapped on the same machine in separate zones. These local arrival tests use accelerated deliveries. Staging checks use only small synthetic examples. Free hosting may cold-start. The deployed spec is version 0.3.0 and deployments are manual.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"io"
 	"log"
 	"net/http"
 	"time"
@@ -107,6 +108,11 @@ func (a *app) offers(w http.ResponseWriter, r *http.Request) error {
 func (a *app) accept(w http.ResponseWriter, r *http.Request) error {
 	if err := a.rider(r); err != nil {
 		return err
+	}
+	// Clients send either an empty body or {}. Consume the bounded body
+	// before replying so close-after-response clients see the status on Windows.
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		return invalid
 	}
 	rider, id := r.PathValue("id"), r.PathValue("offerId")
 	if uuid.Validate(id) != nil {
