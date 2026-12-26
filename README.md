@@ -3,7 +3,7 @@
 **Order dispatch and live tracking backend · India AI Open, Round 2**
 
 [![Backend checks](https://github.com/rlg0013/tomato-live/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/rlg0013/tomato-live/actions/workflows/check.yml)
-[**Live API docs**](https://tomato-live-staging-xlc1.onrender.com/docs) · [OpenAPI](https://tomato-live-staging-xlc1.onrender.com/openapi.yaml) · [Readiness](https://tomato-live-staging-xlc1.onrender.com/readyz) · [Test results](RESULTS.md)
+[**Live API docs**](https://tomato-live-staging-xlc1.onrender.com/docs) · [Architecture](ARCHITECTURE.md) · [OpenAPI](https://tomato-live-staging-xlc1.onrender.com/openapi.yaml) · [Readiness](https://tomato-live-staging-xlc1.onrender.com/readyz) · [Test results](RESULTS.md)
 
 Tomato Live assigns paid orders to nearby riders and streams delivery progress to customers. A rider has 30 seconds to accept an offer. If the deadline passes, the worker tries another rider. Each pending offer reserves capacity, so concurrent orders cannot claim the same slot.
 
@@ -11,11 +11,11 @@ Tomato Live assigns paid orders to nearby riders and streams delivery progress t
 
 In a [local run with 100 moving riders](RESULTS.md#release-measurements), **300 orders were accepted in 120 seconds**. At that point 286 had been delivered. All 300 finished in 126.03 seconds. The database audit found **zero duplicate assignments, late accepts or capacity violations**.
 
-[Run a delivery](#run-a-delivery) · [API guide](#api-guide) · [Dispatch safety](#dispatch-safety) · [AI support](#ai-support) · [Run the tests](#run-the-tests)
+[Setup](#run-a-delivery) · [Test logins](#test-logins) · [Feature status](#feature-status) · [API guide](#api-guide) · [Run the tests](#run-the-tests) · [AI usage log](#ai-usage-log)
 
 ## Run a delivery
 
-**Inspect the hosted API** at [Swagger UI](https://tomato-live-staging-xlc1.onrender.com/docs). The free instance can take time to wake. If the first request returns 502, wait for [readiness](https://tomato-live-staging-xlc1.onrender.com/readyz) to return `{"status":"ok"}` and reopen the docs. Use synthetic data only. The evaluation environment issues test identities and uses a shared mock payment key.
+**Inspect the hosted API** at [Swagger UI](https://tomato-live-staging-xlc1.onrender.com/docs). The free instance can take time to wake. If the first request returns 502 or 503, wait for [readiness](https://tomato-live-staging-xlc1.onrender.com/readyz) to return `{"status":"ok"}` and reopen the docs. Use synthetic data only. The evaluation environment issues test identities and uses a shared mock payment key.
 
 **Run the complete flow locally** with Docker Compose, Node.js 22+, OpenSSL and curl in a POSIX shell. The scripts use Node's built-in modules.
 
@@ -38,7 +38,47 @@ The [smoke test](scripts/smoke.mjs) creates test identities, retries checkout, v
 
 A successful timeout run includes `Expired offer rejected and reoffered to next rider`. The final status is `DELIVERED` with a null ETA. Open [local Swagger UI](http://127.0.0.1:8080/docs) to inspect the requests.
 
-Keep the same database password when reusing the Docker volume. Run `docker compose down` to stop the services and retain the data.
+**Environment file option.** For repeated local use, copy [`.env.example`](.env.example) to `.env` in a fresh checkout. Fill the three blank values with separate outputs from the OpenSSL commands above. Compose reads `.env` automatically. Run `node --env-file=.env scripts/smoke.mjs --timeout` to load the same values in Node. Existing shell variables take precedence. Keep `.env` private and retain the database password when reusing the volume. Run `docker compose down` to stop the services and retain the data.
+
+## Test logins
+
+The evaluator issues fresh, signed test identities through `POST /api/eval/actors`. No account registration, password or pre-existing session is required. In [Swagger UI](https://tomato-live-staging-xlc1.onrender.com/docs), expand that operation, select **Try it out**, use the body below and select **Execute**. The same request works locally with `ENABLE_EVAL=true`.
+
+```json
+{
+  "riders": 2,
+  "restaurants": 1,
+  "customers": 1,
+  "near": {"lat": 28.61, "lng": 77.21},
+  "rider_capacity": 2
+}
+```
+
+| Role | Use this response field | First action |
+|---|---|---|
+| Customer | `customers[0].token` | Create an order using `restaurants[0].id`. |
+| Restaurant | `restaurants[0].token` | Accept the order after the signed payment succeeds. |
+| Rider | `riders[0].token` | Post the `near` coordinates to the location endpoint using `riders[0].id`. |
+| Second rider | `riders[1].token` | Post a nearby position to demonstrate expiry and reassignment. |
+
+Paste the token alone into **Authorize**. Log out of Swagger's bearer authorisation and switch tokens when changing roles. For HTTP clients send `Authorization: Bearer <token>`. Tokens expire after 24 hours. Create fresh actors for another session. The factory cannot issue admin tokens. The payment webhook uses a signature, not a user login. The smoke script handles signing and role changes automatically.
+
+## Feature status
+
+| Requirement | Status | Verification |
+|---|---|---|
+| M1 · JWT roles, validation, errors and docs | Implemented | [Actor tests](api_test.go) · [OpenAPI](openapi.yaml) |
+| M2 · State transitions and idempotent creation | Implemented | [Order and payment races](orders_test.go) |
+| M3 · Geographic search and offline detection | Implemented | [Spatial eligibility](location_test.go) |
+| M4 · Queued dispatch, expiry and capacity | Implemented | [Contention and deadlines](dispatch_test.go) · [Recovery](recovery_test.go) |
+| M5 · Live tracking and ETA | Implemented with SSE | [Reconnect tests](tracking_test.go) · [Motion and retention](retention_test.go) |
+| M6 · Signed payment webhook | Implemented for the mock provider | [Payment tests](orders_test.go) |
+| M7 · Order support and delay classification | Implemented with a local classifier and read-only tools | [Support evidence](support_test.go) · [Model limitations](#ai-support) |
+| G1 · Dispatch race integration tests | Passing on the tested release | [CI run](https://github.com/rlg0013/tomato-live/actions/runs/51616823306) |
+| G2 · 200 orders and 100 moving riders | Exercised locally, plus a paced 300-order run | [Simulator](scripts/simulate.mjs) · [Results](RESULTS.md#release-measurements) |
+| Bonuses · Two-order batching, surge-aware assignment and rate limiting | All three exercised on staging | [Demo](scripts/bonuses.mjs) · [Regression tests](bonus_test.go) |
+
+The [architecture guide](ARCHITECTURE.md) covers the system diagram, data model, transaction boundaries, recovery paths and design trade-offs.
 
 ## API guide
 
@@ -69,17 +109,7 @@ The **restaurant** accepts a paid order. The **rider** accepts a pickup offer. T
 <details>
 <summary>Example requests, signing rules and error handling</summary>
 
-Use the [OpenAPI schema](openapi.yaml) for request and response types. Start the actor factory with this example body.
-
-```json
-{
-  "riders": 2,
-  "restaurants": 1,
-  "customers": 1,
-  "near": {"lat": 28.61, "lng": 77.21},
-  "rider_capacity": 2
-}
-```
+Use the [test logins](#test-logins) above and the [OpenAPI schema](openapi.yaml) for request and response types.
 
 Riders become eligible after their first location ping. Set `CUSTOMER_TOKEN` and `RESTAURANT_ID` from the actor response. Use a fresh key for each logical checkout and reuse the original key for retries.
 
@@ -203,3 +233,16 @@ Before switching databases, select the target through libpq environment variable
 `/healthz` checks process liveness. `/readyz` checks database connectivity. Each API process runs its own worker. An idle worker waits for a READY signal or the next scheduled job, limiting queries while the queue is empty. [Render Free](https://render.com/docs/free) can sleep and [Neon Free](https://neon.com/docs/introduction/plans) has compute and transfer limits. Keep load tests local.
 
 </details>
+
+## AI usage log
+
+OpenAI Codex assisted throughout development, including architecture research, implementation, debugging, test execution, deployment and documentation. The project constraints included the supplied API contract, synthetic evaluation data and a zero-cost hosting budget. The table records the work and how it was checked.
+
+| Date (2026) | Work assisted by Codex | Verification and changes |
+|---|---|---|
+| 21 Dec | Designed the Go service and PostGIS schema. Implemented JWT roles, order transitions, payment verification, queued dispatch and SSE. Configured Render and Neon. | Tested checkout retries, signed webhook replay, competing reservations and a complete synthetic delivery. [Database preflight](scripts/preflight.sql) checked schema installation and spatial operations. |
+| 22 Dec | Implemented the local intent classifier and read-only order tools. Built the moving-rider simulator, recovery tests and history audit. | [Support tests](support_test.go) check ownership and unsupported delay claims. A failed saturation run exposed a simulator bug that kept moving the release deadline. The [corrected run](RESULTS.md#what-the-numbers-mean) drained all orders. |
+| 24 Dec | Implemented batching, surge-aware search and shared request budgets. Investigated route conflicts and tracking latency. | A confirmed pickup could be newer than GPS. The planner now accounts for that ordering. A genuinely incompatible route releases and requeues the offer. [Regression tests](bonus_test.go) cover both cases. The simulator now excludes repeated GPS timestamps from movement latency. |
+| 25–26 Dec | Checked the deployed workflow and prepared the architecture, setup and test documentation. | Compared hosted OpenAPI with the repository, opened Swagger without a prior session and exercised signed payment, expiry, reassignment, support and SSE delivery through the [smoke client](scripts/smoke.mjs). |
+
+**Runtime AI.** The application uses the [local intent model](intent.go) and [server-controlled tools](support.go) described in [AI support](#ai-support). It makes no external LLM calls. The model classifies the question. Database records determine the reported status and delay evidence.
