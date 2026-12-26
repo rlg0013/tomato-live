@@ -1,6 +1,38 @@
 # Dispatch and tracking evidence
 
-22 December 2026 · Synthetic data · Free local and CI environments
+[Back to Tomato Live](README.md) · [Simulator](scripts/simulate.mjs) · [SQL audit](scripts/audit.sql) · [Tagged CI run](https://github.com/rlg0013/tomato-live/actions/runs/51616823306)
+
+## Release measurements
+
+24 December 2026 · Windows · Local PostgreSQL 17 with PostGIS · Synthetic orders
+
+Each run used 100 moving riders with two slots each, a GPS ping every five seconds and one authenticated tracking stream per order. The simulator accelerates delivery to about 5.5 seconds after pickup. Hosted checks used smaller examples.
+
+| Seed | Arrival window | Accepted at cutoff | Delivered at cutoff | All delivered | Offer p95 | Movement to stream p95 |
+|---|---|---:|---:|---:|---:|---:|
+| 81 | 200 in 10 s | 193 | 81 | 16.238 s | 512 ms | 60 ms |
+| 82 | 300 in 120 s | 300 | 286 | 126.030 s | 517 ms | 35 ms |
+| 79 | 300 in 120 s | 299 | 285 | 126.614 s | 514 ms | 72 ms |
+| 66 | 300 in 120 s, pickups held | 200 | 0 | 132.803 s | 40.162 s | 52 ms |
+
+Seeds 79, 81 and 82 used [98c384a](https://github.com/rlg0013/tomato-live/tree/98c384a). The capacity hold used [5a4537e](https://github.com/rlg0013/tomato-live/tree/5a4537e). The second paced run shows normal run-to-run variation. These results describe individual trials.
+
+**Seed 82.** The 304 observed offers include four withdrawals after movement invalidated a proposed route. Each order eventually had one winner. The READY request to observed offer took 292 / 517 / 781 ms at p50 / p95 / p99, including polling. The 2,600 GPS requests had a 60 ms p95. The 35 ms tracking p95 covers 337 new GPS observations after pickup. ETA refreshes reusing a timestamp are excluded. All 300 streams completed.
+
+**Seed 66.** Holding pickups filled 200 slots and left 100 orders waiting. Releasing the hold let all 300 finish. The longer offer latency includes waiting for capacity. This run overlapped another synthetic workload in a separate zone.
+
+### Audit output
+
+The audit counts active reservations as well as assignments when reconstructing occupancy. It infers reservation start from the 30-second offer deadline. Use isolated actors and the original deadlines. The [local run instructions](README.md#run-the-tests) show how to select a cohort using its run UUID.
+
+| Seed | Orders | Delivered | Winners | Duplicate wins | Late | Peak slots per rider | Over capacity | Open slots |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 81 | 200 | 200 | 200 | 0 | 0 | 2 | 0 | 0 |
+| 82 | 300 | 300 | 300 | 0 | 0 | 2 | 0 | 0 |
+
+## Earlier development runs
+
+22 December 2026 · Synthetic data · Local and CI environments
 
 The standard scenario creates 300 orders over 120 seconds with 100 moving riders and capacity two. A separate saturation scenario intentionally prevents delivery until the last order is ready. Each order has its own authenticated stream. Every tenth order gets a delay question. One worker runs in the API process.
 

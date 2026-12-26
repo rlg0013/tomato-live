@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="306" viewBox="0 0 1000 306" role="img" aria-labelledby="title desc">
+  <title id="title">From restaurant readiness to live tracking</title>
+  <desc id="desc">The API commits READY and a job together. A separate worker reserves a rider slot. The rider accepts within 30 seconds. Customers receive stored tracking events over SSE.</desc>
+  <rect width="1000" height="306" rx="18" fill="#102636"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <g fill="#a0bacb" font-size="15" font-weight="bold" letter-spacing="1.5">
+      <text x="32" y="37">HTTP REQUEST</text>
+      <text x="284" y="37">BACKGROUND WORKER</text>
+      <text x="539" y="37">RIDER API</text>
+      <text x="785" y="37">CUSTOMER SSE</text>
+    </g>
+    <path d="M250 17V205" stroke="#7290a4" stroke-dasharray="4 6"/>
+    <path d="M48 80H301L333 65H503L535 80H800" stroke="#ff8266" stroke-width="5" fill="none" stroke-linejoin="round"/>
+    <path d="M800 80H965" stroke="#76dbc6" stroke-width="4" stroke-dasharray="4 9"/>
+    <g fill="#102636" stroke="#ff8266" stroke-width="5">
+      <circle cx="48" cy="80" r="11"/><circle cx="301" cy="80" r="11"/><circle cx="555" cy="80" r="11"/>
+      <circle cx="800" cy="80" r="11" stroke="#76dbc6"/>
+    </g>
+    <g font-weight="bold" font-size="23" fill="#ffffff">
+      <text x="32" y="128">Food ready</text><text x="284" y="128">Reserve a slot</text>
+      <text x="539" y="128">Accept offer</text><text x="785" y="128">Track delivery</text>
+    </g>
+    <g font-size="18" fill="#d6e5ee">
+      <text x="32" y="161">Save READY and the</text><text x="32" y="185">job in one commit.</text>
+      <text x="284" y="161">Find the nearest</text><text x="284" y="185">eligible rider.</text>
+      <text x="539" y="161">Check the 30 s deadline</text><text x="539" y="185">and route again.</text>
+      <text x="785" y="161">Stream status, GPS</text><text x="785" y="185">and updated ETA.</text>
+    </g>
+    <path d="M48 202V230M301 202V230M555 202V230M800 202V230" stroke="#63879a" stroke-width="2"/>
+    <rect x="26" y="228" width="948" height="54" rx="9" fill="#1c4050"/>
+    <text x="47" y="262" font-size="20" font-weight="bold" fill="#8ce2d2">PostgreSQL + PostGIS</text>
+    <text x="302" y="262" font-size="18" fill="#e0f1f3">Orders, payments, jobs, rider positions, reservations and tracking events</text>
+  </g>
+</svg>
